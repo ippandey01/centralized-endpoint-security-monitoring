@@ -1,0 +1,63 @@
+services:
+  cesm-server:
+    build: .
+    container_name: netwatch-cesm-server
+    ports:
+      - "8000:8000"
+    environment:
+      CESM_HOST: "0.0.0.0"
+      CESM_PORT: "8000"
+      CESM_ENROLLMENT_TOKEN: "${CESM_ENROLLMENT_TOKEN:-dev-lab-enrollment-token}"
+      CESM_SIGNING_SECRET: "${CESM_SIGNING_SECRET:-dev-lab-signing-secret-change-me}"
+    volumes:
+      - cesm_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  cesm-endpoint-web:
+    build: .
+    container_name: netwatch-endpoint-web
+    hostname: ubuntu-web-01
+    depends_on:
+      cesm-server:
+        condition: service_healthy
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      CESM_ENROLLMENT_TOKEN: "${CESM_ENROLLMENT_TOKEN:-dev-lab-enrollment-token}"
+    command:
+      [
+        "python3", "-m", "cesm.cli", "agent",
+        "--server", "http://cesm-server:8000",
+        "--hostname", "ubuntu-web-01",
+        "--iface", "eth0",
+        "--interval", "10"
+      ]
+
+  cesm-endpoint-db:
+    build: .
+    container_name: netwatch-endpoint-db
+    hostname: debian-db-02
+    depends_on:
+      cesm-server:
+        condition: service_healthy
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      CESM_ENROLLMENT_TOKEN: "${CESM_ENROLLMENT_TOKEN:-dev-lab-enrollment-token}"
+    command:
+      [
+        "python3", "-m", "cesm.cli", "agent",
+        "--server", "http://cesm-server:8000",
+        "--hostname", "debian-db-02",
+        "--iface", "eth0",
+        "--interval", "10"
+      ]
+
+volumes:
+  cesm_data:

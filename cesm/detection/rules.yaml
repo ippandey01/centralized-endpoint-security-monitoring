@@ -1,0 +1,189 @@
+rules:
+  - id: RULE-001
+    name: Reverse Shell or Obfuscated Shell Execution
+    description: Detects Linux reverse shells (/dev/tcp, nc -e, python pty, curl|bash) or base64-encoded shell execution via `ps`.
+    severity: HIGH
+    risk_points: 28
+    mitre_tactic: Execution
+    mitre_technique: T1059.004
+    category: linux_ps
+    enabled: true
+    patterns:
+      - "(?i)(bash\\s+-i\\s+>&\\s*/dev/tcp/|sh\\s+-i\\s+>&\\s*/dev/tcp/)"
+      - "(?i)(nc|ncat|netcat)\\s+.*(-e\\s+/bin/(ba)?sh|-c\\s+/bin/(ba)?sh)"
+      - "(?i)python[23]?\\s+-c\\s+.*(pty\\.spawn|socket\\.socket)"
+      - "(?i)(curl|wget)\\s+.*\\|\\s*(sh|bash)"
+      - "(?i)(base64\\s+-d\\s*\\|\\s*(sh|bash)|powershell.*-(?:enc|encodedcommand)\\b)"
+    remediation: Inspect parent PID via `ps -ef`, kill the shell PID, and capture outbound flow in `tshark`.
+
+  - id: RULE-002
+    name: Fileless Execution from Deleted Binary (lsof +L1)
+    description: Flags active processes whose underlying binary was unlinked from disk while still running in RAM.
+    severity: CRITICAL
+    risk_points: 38
+    mitre_tactic: Defense Evasion
+    mitre_technique: T1070.004
+    category: linux_lsof
+    enabled: true
+    remediation: Dump process memory/maps from /proc/<pid>/maps, isolate host, and inspect `/tmp` or `/dev/shm`.
+
+  - id: RULE-003
+    name: Web or Service Process Spawning Interactive Shell
+    description: Detects nginx, apache2, java, node, or document processes spawning interactive shells (bash, sh, dash, nc).
+    severity: CRITICAL
+    risk_points: 35
+    mitre_tactic: Initial Access
+    mitre_technique: T1190
+    category: linux_ps_lineage
+    enabled: true
+    suspicious_parents:
+      - nginx
+      - apache2
+      - httpd
+      - java
+      - node
+      - php-fpm
+      - winword.exe
+      - chrome.exe
+    suspicious_children:
+      - bash
+      - sh
+      - dash
+      - nc
+      - ncat
+      - cmd.exe
+      - powershell.exe
+    remediation: Isolate endpoint immediately, inspect web access logs for RCE/webshell payloads, and terminate child shell.
+
+  - id: RULE-004
+    name: SSH / PAM Authentication Brute-Force Spike
+    description: Detects >=5 failed login attempts in a 60s sliding window parsed from `/var/log/auth.log` or `journalctl`.
+    severity: HIGH
+    risk_points: 26
+    mitre_tactic: Credential Access
+    mitre_technique: T1110.001
+    category: linux_auth
+    enabled: true
+    threshold: 5
+    window_seconds: 60
+    remediation: Block offending source IP via `iptables -I INPUT 1 -s <ip> -j DROP` and enforce SSH key-only auth.
+
+  - id: RULE-005
+    name: Network Port Scan and Lateral Reconnaissance
+    description: Detects TCP SYN port scans in Wireshark/PCAP captures or rapid multi-port socket fanout in `ss`.
+    severity: MEDIUM
+    risk_points: 22
+    mitre_tactic: Discovery
+    mitre_technique: T1046
+    category: network_scan
+    enabled: true
+    threshold: 8
+    window_seconds: 30
+    remediation: Block scanner IP with iptables and inspect host for unauthorized scanning tools.
+
+  - id: RULE-006
+    name: Ransomware-Like Rapid File Modification or High-Entropy Encryption
+    description: Detects burst FIM modifications (>=5 files in 30s), ransomware extensions, or Shannon entropy > 7.4.
+    severity: CRITICAL
+    risk_points: 45
+    mitre_tactic: Impact
+    mitre_technique: T1486
+    category: fim_ransomware
+    enabled: true
+    burst_threshold: 5
+    window_seconds: 30
+    suspicious_extensions:
+      - .locked
+      - .enc
+      - .crypt
+      - .lockbit
+      - .blackcat
+    entropy_threshold: 7.4
+    remediation: Isolate host via iptables immediately to halt lateral SMB/NFS encryption and kill offending PID.
+
+  - id: RULE-007
+    name: Linux Persistence or Identity File Tampering
+    description: Flags unauthorized SHA-256 changes to `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`, cron, systemd, or SSH config.
+    severity: HIGH
+    risk_points: 32
+    mitre_tactic: Persistence
+    mitre_technique: T1547.001
+    category: fim_persistence
+    enabled: true
+    sensitive_paths:
+      - "/etc/passwd"
+      - "/etc/shadow"
+      - "/etc/sudoers"
+      - "/etc/crontab"
+      - "/etc/ssh/sshd_config"
+      - "cron.d"
+      - "systemd/system"
+      - "authorized_keys"
+      - "startup"
+    remediation: Restore tampered configuration from verified baseline and audit recent `sudo` / `last` sessions.
+
+  - id: RULE-008
+    name: Credential Harvesting or Shadow Access Indicator
+    description: Detects command-line access to `/etc/shadow`, mimikatz, or memory dumping tools in `ps` output.
+    severity: CRITICAL
+    risk_points: 42
+    mitre_tactic: Credential Access
+    mitre_technique: T1003.008
+    category: linux_ps
+    enabled: true
+    patterns:
+      - "(?i)(cat|cp|tar|grep|awk|python).*?/etc/shadow"
+      - "(?i)(mimikatz|sekurlsa|lsadump|procdump.*lsass)"
+      - "(?i)tar\\s+.*(/etc/passwd|/etc/shadow)"
+    remediation: Isolate endpoint, rotate potentially exposed local/SSH credentials, and audit root escalation logs.
+
+  - id: RULE-009
+    name: Threat Intelligence IoC Match (IP / Domain / SHA-256)
+    description: Matches `ss` sockets, `tshark` DNS/HTTP queries, and `sha256sum` file hashes against Threat Intel watchlist.
+    severity: CRITICAL
+    risk_points: 40
+    mitre_tactic: Command and Control
+    mitre_technique: T1071.001
+    category: threat_intel
+    enabled: true
+    remediation: Enforce iptables block on matched indicator, isolate endpoint, and hunt fleet-wide for IoC.
+
+  - id: RULE-010
+    name: Suspicious Non-Standard C2 Port Connection
+    description: Detects outbound sockets or captured packets to common reverse-shell/C2 ports (4444, 1337, 5555, 6667, 9001, 31337).
+    severity: HIGH
+    risk_points: 30
+    mitre_tactic: Command and Control
+    mitre_technique: T1571
+    category: network_port
+    enabled: true
+    suspicious_ports:
+      - 4444
+      - 1337
+      - 5555
+      - 6667
+      - 9001
+      - 31337
+    remediation: Identify owning PID via `ss -tunap`, terminate process, and archive `.pcap` capture for forensics.
+
+  - id: RULE-PCAP-002
+    name: DNS Tunneling / High-Entropy Domain Query
+    description: Flags overlong or high-entropy DNS subdomains in Wireshark/tshark packet captures indicative of covert C2/exfil.
+    severity: HIGH
+    risk_points: 28
+    mitre_tactic: Command and Control
+    mitre_technique: T1071.004
+    category: wireshark_dns
+    enabled: true
+    remediation: Sinkhole target domain, inspect DNS client process, and inspect PCAP payload cadence.
+
+  - id: RULE-PCAP-003
+    name: Cleartext Credential Exposure on Wire
+    description: Detects unencrypted HTTP Basic Auth or plaintext password fields in Wireshark/tshark packet streams.
+    severity: HIGH
+    risk_points: 26
+    mitre_tactic: Credential Access
+    mitre_technique: T1040
+    category: wireshark_cleartext
+    enabled: true
+    remediation: Enforce TLS/HTTPS or SSH, rotate exposed passwords immediately, and inspect application endpoints.
